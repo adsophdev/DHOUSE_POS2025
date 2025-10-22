@@ -1,0 +1,308 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>D House of Empanada POS (New Starter)</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    :root{
+      --bg:#F8F5F2; --panel:#FFFFFF; --panel-2:#F6F1EB;
+      --brand:#9b2c3a; --brand-2:#c04352;
+      --ink:#1F1B16; --ink-2:#5C5548;
+      --ok:#3fb37f; --warn:#dcaa3b; --danger:#d35d6e;
+      --line:#E5DED6; --round:18px; --shadow:0 8px 30px rgba(0,0,0,.08);
+    }
+    *{box-sizing:border-box}
+    body{margin:0;background:var(--bg);color:var(--ink);font-family:ui-sans-serif,system-ui,Segoe UI,Roboto,Arial}
+    header{display:flex;align-items:center;gap:1rem;padding:12px 16px;background:var(--panel);box-shadow:var(--shadow);position:sticky;top:0;z-index:5}
+    .title{font-weight:800;color:var(--brand)}
+    .tabs{display:flex;gap:.5rem;margin-left:1rem}
+    .tab{padding:.45rem .8rem;border:1px solid var(--line);border-radius:999px;background:var(--panel-2);cursor:pointer;font-weight:600;color:var(--ink-2)}
+    .tab.active{background:var(--brand);color:#fff;border-color:var(--brand)}
+    #branchSwitcher{margin-left:auto;display:flex;align-items:center;gap:.5rem}
+    #branchSelect{padding:.35rem .6rem;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+    main{padding:16px;display:grid;grid-template-columns:2fr 1fr;gap:16px}
+    .panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--round);padding:12px;box-shadow:var(--shadow);min-height:120px}
+    .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:12px}
+    .item{border:1px solid var(--line);border-radius:14px;padding:10px;display:flex;flex-direction:column;gap:.5rem;cursor:pointer;background:var(--panel-2)}
+    .item:hover{outline:2px solid rgba(0,0,0,.06)}
+    .item-media{width:72px;height:72px;display:flex;align-items:center;justify-content:center}
+    .item-img{width:72px;height:72px;object-fit:cover;border-radius:12px}
+    .item-emoji{width:72px;height:72px;display:flex;align-items:center;justify-content:center;font-size:36px;border-radius:12px;background:var(--panel)}
+    .item-name{font-weight:700}
+    .item-price{color:var(--brand-2);font-weight:700}
+    .cart{display:flex;flex-direction:column;gap:.5rem}
+    .cart-row{display:grid;grid-template-columns:1fr 72px 30px;gap:.5rem;align-items:center}
+    .cart-total{display:flex;justify-content:space-between;font-weight:800;padding-top:8px;border-top:1px dashed var(--line)}
+    button.primary{background:var(--brand);color:#fff;border:none;border-radius:12px;padding:.6rem .8rem;font-weight:800;cursor:pointer}
+    button.ghost{background:transparent;border:1px solid var(--line);border-radius:12px;padding:.5rem .8rem;font-weight:700;cursor:pointer}
+    .hidden{display:none}
+    .row{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap}
+    .input{padding:.4rem .6rem;border:1px solid var(--line);border-radius:10px;background:#fff}
+    /* Login modal */
+    .overlay{position:fixed;inset:0;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center}
+    .modal{width:95%;max-width:420px;background:var(--panel);border-radius:16px;border:1px solid var(--line);padding:18px;box-shadow:var(--shadow)}
+    .muted{color:var(--ink-2);font-size:.9rem}
+  </style>
+</head>
+<body>
+  <header>
+    <div class="title">D House of Empanada — POS</div>
+    <div class="tabs">
+      <div class="tab active" data-tab="menu">Menu & Sales</div>
+      <div class="tab" data-tab="promo">Promo</div>
+      <div class="tab" data-tab="inventory">Inventory</div>
+      <div class="tab" data-tab="reports">Reports</div>
+    </div>
+    <div id="branchSwitcher" class="row">
+      <label for="branchSelect" class="muted">Branch:</label>
+      <select id="branchSelect"></select>
+    </div>
+  </header>
+
+  <main>
+    <section class="panel" id="leftPane">
+      <!-- dynamic grid / inventory / reports -->
+      <div id="content"></div>
+    </section>
+
+    <aside class="panel" id="cartPane">
+      <div class="row">
+        <input id="searchBox" class="input" placeholder="Search…" oninput="filterMenu(this.value)" />
+        <button class="ghost" onclick="clearCart()">Clear</button>
+      </div>
+      <div id="cart" class="cart"></div>
+      <div class="cart-total"><span>Total</span><span id="cartTotal">₱0.00</span></div>
+      <div class="row">
+        <button class="primary" onclick="checkout()">Checkout</button>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Login Modal -->
+  <div id="loginOverlay" class="overlay">
+    <div class="modal">
+      <h3>Log in</h3>
+      <div class="row"><input id="u" class="input" placeholder="Username" /></div>
+      <div class="row"><input id="p" class="input" placeholder="Password" type="password"/></div>
+      <div class="row">
+        <button class="primary" onclick="login()">Login</button>
+      </div>
+      <p class="muted">Admin can switch branches. Staff will be locked to default branch.</p>
+    </div>
+  </div>
+
+<script>
+// ========================= Utils & Session =========================
+const Peso = n => `₱${(n||0).toFixed(2)}`;
+const State = {
+  session: null,
+  products: [],
+  filtered: [],
+  cart: [],
+  tab: 'menu'
+};
+const Session = {
+  get(){ try{ return JSON.parse(sessionStorage.getItem('POS_SESSION')||'{}'); }catch{ return {}; } },
+  set(s){ sessionStorage.setItem('POS_SESSION', JSON.stringify(s)); },
+  upd(p){ const s=this.get(); Object.assign(s,p); this.set(s); return s; },
+  clear(){ sessionStorage.removeItem('POS_SESSION'); }
+};
+
+// ========================= Image Resolver (packaging-safe) =========================
+function resolveProductImage(prod) {
+  const packagingKeywords = ['packaging','box','tray','bag','cup','lid','bucket'];
+  const cat = (prod.category || '').toLowerCase();
+  const isPackaging = packagingKeywords.some(k => cat.includes(k));
+  if (isPackaging) return null; // never render <img> for packaging
+  if (prod.image_url && prod.image_url.trim() !== '') return prod.image_url;
+  const emojiMap = { 'empanada':'🥟','beverages':'🧃','specials':'⭐','cassava':'🍠' };
+  return emojiMap[cat] || '🛒';
+}
+
+// ========================= API helpers =========================
+async function apiGET(path){
+  const r = await fetch(path, { credentials: 'include' });
+  if(!r.ok) throw new Error(path + ' -> ' + r.status);
+  return r.json();
+}
+async function apiPOST(path, data){
+  const r = await fetch(path, { method:'POST', body: new URLSearchParams(data), credentials:'include' });
+  if(!r.ok) throw new Error(path + ' -> ' + r.status);
+  return r.json();
+}
+
+// ========================= Login & Branch =========================
+async function login(){
+  const username = document.getElementById('u').value.trim();
+  const password = document.getElementById('p').value.trim();
+  const auth = await apiPOST('./api/auth_login.php', { username, password });
+  Session.set({
+    userId: auth.userId,
+    tenantId: auth.tenantId,
+    role: auth.role,
+    branches: auth.branches || [],
+    currentBranchId: auth.defaultBranchId || (auth.branches?.[0]?.branch_id || null)
+  });
+  document.getElementById('loginOverlay').style.display='none';
+  setupTabs();
+  setupBranchUI();
+  await loadBranchData(Session.get().currentBranchId);
+}
+
+function setupBranchUI(){
+  const s = Session.get();
+  const sel = document.getElementById('branchSelect');
+  sel.innerHTML = '';
+  (s.branches || []).forEach(b=>{
+    const opt = document.createElement('option');
+    opt.value = b.branch_id;
+    opt.textContent = b.name;
+    sel.appendChild(opt);
+  });
+  if (s.currentBranchId) sel.value = s.currentBranchId;
+  const canSwitch = (s.role === 'admin' || s.role === 'manager') && (s.branches?.length > 0);
+  document.getElementById('branchSwitcher').style.display = canSwitch ? 'flex' : 'none';
+  sel.onchange = async e => {
+    Session.upd({ currentBranchId: e.target.value });
+    await loadBranchData(e.target.value);
+  };
+}
+
+async function loadBranchData(branchId){
+  if(!branchId) return;
+  const inv = await apiGET(`./api/inventory.php?branch_id=${encodeURIComponent(branchId)}`);
+  State.products = inv;
+  State.filtered = inv;
+  render();
+}
+
+// ========================= Tabs & Rendering =========================
+function setupTabs(){
+  document.querySelectorAll('.tab').forEach(el=>{
+    el.onclick = () => {
+      document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));
+      el.classList.add('active');
+      State.tab = el.dataset.tab;
+      render();
+    };
+  });
+}
+
+function render(){
+  const content = document.getElementById('content');
+  if (State.tab === 'menu'){ renderMenu(content); }
+  else if (State.tab === 'promo'){ renderPromo(content); }
+  else if (State.tab === 'inventory'){ renderInventory(content); }
+  else if (State.tab === 'reports'){ renderReports(content); }
+  renderCart();
+}
+
+function renderMenu(root){
+  const grid = document.createElement('div'); grid.className='grid';
+  (State.filtered || []).forEach(p=>{
+    const card = document.createElement('div'); card.className='item'; card.onclick = ()=> addToCart(p);
+    const img = resolveProductImage(p);
+    let media = '';
+    if (img && !img.startsWith('🥟') && !img.startsWith('🧃') && !img.startsWith('⭐') && !img.startsWith('🍠') && !img.startsWith('🛒')){
+      media = `<img class="item-img" src="${img}" alt="${p.name}" onerror="this.remove()">`;
+    } else {
+      media = `<div class="item-emoji">${img}</div>`;
+    }
+    card.innerHTML = `
+      <div class="item-media">${media}</div>
+      <div class="item-name">${p.name}</div>
+      <div class="item-price">${Peso(Number(p.price||p.base_price||0))}</div>
+    `;
+    grid.appendChild(card);
+  });
+  root.innerHTML=''; root.appendChild(grid);
+}
+function renderPromo(root){
+  root.innerHTML = `<div class="muted">Promo engine placeholder — plug your rules here later (B1G1, B2G1, Next 50% Off).</div>`;
+}
+function renderInventory(root){
+  const grid = document.createElement('div'); grid.className='grid';
+  (State.products||[]).forEach(p=>{
+    const stock = Number(p.stock_level||0);
+    const isLow = p.reorder_point && stock <= Number(p.reorder_point);
+    const badge = isLow ? `<div style="color:var(--danger);font-weight:800">LOW: ${stock}</div>` : `<div class="muted">Stock: ${stock}</div>`;
+    grid.innerHTML += `
+      <div class="item">
+        <div class="item-name">${p.name}</div>
+        <div>${badge}</div>
+        <div class="muted">SKU: ${p.sku}</div>
+        <div class="muted">Price: ${Peso(Number(p.price||p.base_price||0))}</div>
+      </div>`;
+  });
+  root.innerHTML=''; root.appendChild(grid);
+}
+async function renderReports(root){
+  const s = Session.get();
+  const today = new Date().toISOString().slice(0,10);
+  const rep = await apiGET(`./api/reports_daily.php?branch_id=${encodeURIComponent(s.currentBranchId)}&date=${today}`);
+  root.innerHTML = `
+    <div class="row">
+      <div class="panel" style="width:100%">
+        <div class="row">
+          <div><b>Daily Sales</b> (${today})</div>
+          <div style="margin-left:auto;font-weight:800">${Peso(rep.total || 0)}</div>
+        </div>
+      </div>
+    </div>`;
+}
+
+// ========================= Cart & Checkout =========================
+function filterMenu(q){
+  q = (q||'').toLowerCase();
+  State.filtered = State.products.filter(p => (p.name||'').toLowerCase().includes(q) || (p.sku||'').toLowerCase().includes(q));
+  renderMenu(document.getElementById('content'));
+}
+function addToCart(p){
+  const idx = State.cart.findIndex(x=>x.product_id===p.product_id);
+  if (idx>=0){ State.cart[idx].qty += 1; }
+  else { State.cart.push({ product_id: p.product_id, sku:p.sku, name:p.name, price:Number(p.price||p.base_price||0), qty:1 }); }
+  renderCart();
+}
+function inc(i){ State.cart[i].qty++; renderCart(); }
+function dec(i){ State.cart[i].qty = Math.max(1, State.cart[i].qty-1); renderCart(); }
+function del(i){ State.cart.splice(i,1); renderCart(); }
+function clearCart(){ State.cart = []; renderCart(); }
+function renderCart(){
+  const wrap = document.getElementById('cart'); wrap.innerHTML = '';
+  let total = 0;
+  State.cart.forEach((it,i)=>{
+    const sub = it.price * it.qty; total += sub;
+    wrap.innerHTML += `
+      <div class="cart-row">
+        <div><b>${it.name}</b><br><span class="muted">${it.qty} × ${Peso(it.price)}</span></div>
+        <div style="text-align:right">${Peso(sub)}</div>
+        <div style="display:flex;gap:.25rem">
+          <button class="ghost" onclick="inc(${i})">+</button>
+          <button class="ghost" onclick="dec(${i})">-</button>
+          <button class="ghost" onclick="del(${i})">x</button>
+        </div>
+      </div>`;
+  });
+  document.getElementById('cartTotal').textContent = Peso(total);
+}
+
+async function checkout(){
+  if(!State.cart.length){ alert('Cart empty'); return; }
+  const s = Session.get();
+  const res = await apiPOST('./api/sale_checkout.php', {
+    branch_id: s.currentBranchId,
+    items: JSON.stringify(State.cart)
+  });
+  alert('Sale OK. Txn: ' + res.transaction_id);
+  clearCart();
+}
+
+// ========================= Boot =========================
+document.addEventListener('DOMContentLoaded', ()=>{
+  // Tabs ready; wait for login
+});
+</script>
+</body>
+</html>
